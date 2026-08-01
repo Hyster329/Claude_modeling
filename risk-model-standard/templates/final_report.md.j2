@@ -1,0 +1,78 @@
+# 风控模型自动化建模最终报告
+**生成时间**：{{ pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S') }}  
+**数据路径**：`{{ data_path }}`  
+**模型类型**：`{{ model_type }}`
+
+---
+
+## 1. 核心验收结论
+{% if accept_flag %}
+### ✅ <span style="color:green">模型验收通过</span>
+本模型满足所有关键风控指标，具备上线潜力。
+- **区分度 (KS)**: Trn={{ trn_ks }}, OOT={{ oot_ks }} (标准≥0.35)
+- **稳定性 (PSI)**: 模型分最大逐月PSI={{ max_score_psi }} (标准≤0.12)
+- **泛化能力**: KS偏差={{ ks_diff }} (标准≤0.03)
+- **业务逻辑**: **Lift曲线单调递减** (Hard Constraint)
+{% else %}
+### ❌ <span style="color:red">模型验收未通过</span>
+模型存在以下风险点，建议人工介入复核：
+{% if not oot_lift_monotonic %}- **Lift 曲线不单调** (严重风险: 模型对高风险人群排序混乱){% endif %}
+{% if ks_diff > 0.03 %}- **过拟合风险**: Train与OOT的KS差异为 {{ ks_diff }} (超过0.03阈值){% endif %}
+{% if trn_ks < 0.35 or oot_ks < 0.35 %}- **区分度不足**: KS低于0.35{% endif %}
+{% if max_score_psi > 0.12 %}- **模型分不稳定**: 最大逐月PSI为 {{ max_score_psi }}{% endif %}
+{% endif %}
+
+---
+
+## 2. 数据切分详情 (AI 决策)
+*注：切分策略由 GLM-4.6 基于时序分布智能决策*
+| 数据集 | 月份范围 | 样本量 | Y标数量 | Y标比率(%) |
+|---|---|---|---|---|
+{% for idx, row in split_info.iterrows() %}
+| {{ row['数据集'] }} | {{ row['月份范围'] }} | {{ row['样本量'] }} | {{ row['Y标数量'] }} | {{ row['Y标比率(%)'] }} |
+{% endfor %}
+
+---
+
+## 3. 详细模型指标
+### 3.1 核心指标概览
+| 指标 | 训练集 (Train) | 跨时间验证集 (OOT) | 验收阈值 | 状态 |
+|---|---|---|---|---|
+| **KS** | {{ trn_ks }} | **{{ oot_ks }}** | ≥ 0.35 | {% if oot_ks >= 0.35 %}✅{% else %}⚠️{% endif %} |
+| **AUC** | {{ trn_auc }} | {{ oot_auc }} | - | - |
+| **Lift 单调性** | {{ trn_lift_monotonic }} | **{{ oot_lift_monotonic }}** | True | {% if oot_lift_monotonic %}✅{% else %}❌{% endif %} |
+
+### 3.2 模型分稳定性监控 (PSI)
+*基准分布：Train Set*
+| 月份 | PSI 值 | 状态 |
+|---|---|---|
+{% for idx, row in psi_details.iterrows() %}
+| {{ row['月份'] }} | {{ row['PSI'] }} | {% if row['PSI'] > 0.1 %}⚠️{% else %}✅{% endif %} |
+{% endfor %}
+
+---
+
+## 4. 特征工程结果
+**最终入模特征数**：{{ len(features) }}
+
+### Top 10 重要特征
+| 排名 | 特征名 | 重要性 |
+|---|---|---|
+{% for idx, row in feat_imp_df.head(10).iterrows() %}
+| {{ idx + 1 }} | {{ row['特征'] }} | {{ "%.4f"|format(row['重要性']) }} |
+{% endfor %}
+
+---
+
+## 5. Agent 调参轨迹
+*记录 GLM-4.6 Agent 的思考与优化过程*
+
+| Trial | 参数摘要 | Trn KS | OOT KS | KS Diff | 结果 |
+|---|---|---|---|---|---|
+{% for run in tune_history.to_dict('records') %}
+| {{ run['trial'] }} | `lr={{ run['params'].get('learning_rate') }}, depth={{ run['params'].get('max_depth') }}` | {{ run['metrics']['trn_ks'] }} | {{ run['metrics']['oot_ks'] }} | {{ run['metrics']['ks_diff'] }} | {% if run['metrics']['oot_lift_monotonic'] %}单调{% else %}非单调{% endif %} |
+{% endfor %}
+
+**最终选定参数**：
+```json
+{{ final_params }}
